@@ -1,3 +1,9 @@
+## [1.30.0](https://github.com/pfn/android-discord-patches/compare/v1.29.0...v1.30.0) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **Discord:** Fixed the network-unavailable state still latching: every NetInfo state delivery (native event or reachability probe) now dispatches the online path and NetworkUtils.isOnline always reports online, so the gateway reconnects instead of waiting for a force-kill
+
 ## [1.29.0](https://github.com/pfn/android-discord-patches/compare/v1.28.0...v1.29.0) (2026-11-25)
 
 ### 🐛 Bug Fixes

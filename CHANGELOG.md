@@ -1,3 +1,9 @@
+## [1.32.0](https://github.com/pfn/android-discord-patches/compare/v1.31.0...v1.32.0) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **Discord:** Fixed the intermittent "undefined is not a function" crash that 1.31.0 still carried: the isOnline() hardcode was device-bisected as the crasher and is gone; the probe-loop arm (missing from 1.31.0) is restored, and every network delivery dispatches the online path so the wedged state heals itself
+
 ## [1.31.0](https://github.com/pfn/android-discord-patches/compare/v1.30.0...v1.31.0) (2026-12-28)
 
 ### 🐛 Bug Fixes

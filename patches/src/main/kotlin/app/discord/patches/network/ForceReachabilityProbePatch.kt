@@ -2,57 +2,58 @@ package app.discord.patches.network
 
 import app.discord.patches.banner.DiscordConstants
 import app.discord.patches.hermes.HermesBundle
+import app.discord.patches.hermes.HermesBundle.Instr
 import app.discord.patches.hermes.fail
 import app.morphe.patcher.patch.resourcePatch
 
 /**
- * Makes Discord actively recover from its wedged "Waiting for network..." state instead of
+ * Makes Discord actively recover from its wedged "network unavailable" state instead of
  * latching it until force-kill.
  *
- * The wedge: Discord's connectivity hub (utils/native/NetworkUtils.tsx) keeps one
- * module-level flag, seeded once from the boot-time NetInfo.fetch() and then only written
- * from native connectivity events, branched on the delivered state's isConnected. If the
- * app boots while the 5G radio wakes (or misses the back-online event), the flag latches
- * false: every later delivery is classified offline, the gateway's reconnect is told the
- * network is down, message stores stop fetching - while the network itself is fine.
+ * The wedge, decoded from 354.12: NetInfo's InternetReachability only arms its active
+ * probe loop (fetch generate_204, retry every 5s while unreachable, recheck every 60s)
+ * through paths Discord's configuration never takes, and the probe-delivered state
+ * updates carry only isInternetReachable - no isConnected. NetworkUtils.notifyListeners
+ * (the single subscriber of every state delivery, native or probe) classifies a delivery
+ * by state.isConnected, so probe deliveries classify as OFFLINE and set the module-level
+ * _isOnline flag to a falsy value. The gateway is told the network is down, message
+ * stores stop fetching, and nothing re-delivers a connected state until a fresh native
+ * event happens to arrive - which on 5G idle/radio transitions it may never do. The
+ * condition latches until force-kill.
  *
- * Two edits, both value-only (no new code paths are activated, nothing new is called):
+ * Two edits, both verified by re-parsing the bundle:
  *
- *  B. NetworkUtils.notifyListeners() is the ONE subscriber of every NetInfo state delivery.
- *     Its opening GetById(state.isConnected) decides which callback list fires: online
- *     callbacks (gateway reconnects) or offline callbacks (gateway stands down, banner
- *     shows). Overwrite that 6-byte GetById with LoadConstTrue x3 so EVERY delivery
- *     dispatches the online path - the gateway's own retry loop runs and connects (the
- *     network is actually fine), and the offline kill-switch never fires.
+ *  A. NetInfo's InternetReachability.update() branches on useNativeReachability; flip
+ *     that branch (JmpTrue -> JmpFalse, same Addr8 encoding, one byte) so update() always
+ *     arms the active probe loop. This is what generates the recovery deliveries.
  *
- *  C. NetworkUtils.isOnline() is the only reader of the latched flag (banner store,
- *     fetch gating). Overwrite its 9-byte body with an unconditional `return true`.
+ *  B. Overwrite notifyListeners' opening GetById(state.isConnected) with LoadConstTrue
+ *     x3, so EVERY delivery - native or probe - dispatches the online path (gateway
+ *     reconnects) and stores true into _isOnline. The flag therefore heals itself after
+ *     the first delivery instead of being hardcoded at the getter.
  *
- * Not armed: NetInfo's fetch-probe loop. Discord's NetInfo fork stripped the probe config
- * the dead path expects (reachabilityShouldRun is undefined); arming it crashed the chat
- * with "undefined is not a function" on the first native connectivity event.
+ * Deliberately NOT done: hardcoding NetworkUtils.isOnline() to return true. Verified on
+ * device that this alone crashes Discord at first render ("undefined is not a function"
+ * in the quests selector): isOnline()=true during module bootstrap makes whenOnline-
+ * registered init callbacks run synchronously before stores finish initializing. With
+ * this patch the flag stays false until the first delivery, exactly like stock.
  *
- * Known issue: one "undefined is not a function" error was observed on this build ~100s
- * after launch (recovered on restart, not reproduced since) - a network-state delivery
- * racing a not-yet-initialized callback, presumably. Native events fire often on mobile,
- * so recovery remains delivery-driven.
+ * Trade-off: in genuine offline, the online dispatch still fires (the gateway keeps
+ * retrying on its own backoff instead of showing a clean offline state) - the aggressive
+ * recovery requested.
  *
- * Trade-off: in genuine offline (airplane mode) Discord keeps attempting to connect on its
- * own backoff instead of showing a clean offline state - the aggressive behavior requested.
+ * Self-locating: 'useNativeReachability' and 'Network status changed: isConnected:' each
+ * have exactly one referencing function in the bundle. Anything unrecognized fails
+ * loudly naming what to update.
  *
- * Self-locating: 'Network status changed: isConnected:' has exactly one referencing function
- * (notifyListeners); 'NetworkUtils' has exactly one (its factory), and isOnline is the
- * unique 9-byte CreateClosure child reading flag slot 8. Verified by re-parsing; anything
- * unrecognized fails loudly naming what to update.
- *
- * Gate history: 354.12 - Stable (offsets verified by the offline simulator
- * scripts/hbc/sim_netinfo2.py).
+ * Gate history: 354.12 - Stable (edit offsets byte-identical to the offline simulators
+ * scripts/hbc/sim_netinfo2.py; crash-bisected on device: A-only safe but ineffective,
+ * C-only crashes, A+B clean and effective).
  */
 val forceReachabilityProbePatch = resourcePatch(
     name = "Aggressive network recovery",
-    description = "Discord treats every network-state delivery as recoverable and reconnects " +
-        "instead of latching an offline state until force-killed (fixes stuck " +
-        "\"Waiting for network...\" on mobile).",
+    description = "Discord actively probes the network and reconnects instead of latching an " +
+        "offline state until force-killed (fixes stuck \"Waiting for network...\" on mobile).",
     default = true,
 ) {
     compatibleWith(DiscordConstants.COMPATIBILITY_DISCORD)
@@ -80,6 +81,38 @@ val forceReachabilityProbePatch = resourcePatch(
             return refs[0]
         }
 
+        // ---- Edit A: arm NetInfo's active probe loop ----
+        val sidProbe = requireSid("useNativeReachability")
+        val updateFid = soleFinder(sidProbe, "'useNativeReachability'")
+        run {
+            val ins = hbc.decode(updateFid)
+            var branch: Instr? = null
+            for ((idx, i) in ins.withIndex()) {
+                if (i.op.name != "GetById" || i.vals[3] != sidProbe) continue
+                for (j in 1..2) {
+                    val j2 = ins.getOrNull(idx + j) ?: break
+                    if (j2.op.name == "JmpTrue") { branch = j2; break }
+                    if (j2.op.name == "JmpTrueLong") {
+                        fail("Aggressive network recovery FAILED: branch after " +
+                            "'useNativeReachability' is JmpTrueLong at ${j2.off}, expected the " +
+                            "8-bit JmpTrue shape - update ForceReachabilityProbePatch.kt")
+                    }
+                }
+                if (branch != null) break
+            }
+            val jump = branch ?: fail(
+                "Aggressive network recovery FAILED: no JmpTrue branch follows the " +
+                    "'useNativeReachability' read in fid $updateFid - update ForceReachabilityProbePatch.kt"
+            )
+            if (bytes[jump.off].toInt() and 0xFF != OPCODE_JMP_TRUE) {
+                fail("Aggressive network recovery FAILED: opcode at ${jump.off} is not JmpTrue - " +
+                    "update ForceReachabilityProbePatch.kt")
+            }
+            bytes[jump.off] = OPCODE_JMP_FALSE.toByte()
+            println("Aggressive network recovery: InternetReachability.update (fid $updateFid) " +
+                "always probes; retries every 5s while unreachable")
+        }
+
         // ---- Edit B: every state delivery dispatches the online path ----
         val sidLog = requireSid("Network status changed: isConnected:")
         val sidIsConnected = requireSid("isConnected")
@@ -103,43 +136,20 @@ val forceReachabilityProbePatch = resourcePatch(
                 "online on every network state")
         }
 
-        // ---- Edit C: isOnline() returns true unconditionally ----
-        val sidNetworkUtils = requireSid("NetworkUtils")
-        val factoryFid = soleFinder(sidNetworkUtils, "'NetworkUtils'")
-        val onlineFid = run {
-            val ins = hbc.decode(factoryFid)
-            val children = ins.filter { it.op.name == "CreateClosure" || it.op.name == "CreateClosureLongIndex" }
-                .map { it.vals.last() }
-            val cands = children.filter { hbc.funcs[it].size == 9 }
-            if (cands.size != 1) {
-                fail("Aggressive network recovery FAILED: ${cands.size} 9-byte closures in the " +
-                    "NetworkUtils factory (want exactly 1: isOnline) - update ForceReachabilityProbePatch.kt")
-            }
-            val fid = cands[0]
-            val body = hbc.decode(fid)
-            val names = body.map { it.op.name }
-            if (names != listOf("GetParentEnvironment", "LoadFromEnvironment", "Ret") ||
-                body[1].vals[2] != ONLINE_FLAG_SLOT
-            ) {
-                fail("Aggressive network recovery FAILED: 9-byte closure at fid $fid is " +
-                    "$names, not the isOnline flag reader - update ForceReachabilityProbePatch.kt")
-            }
-            fid
-        }
-        run {
-            val edit = byteArrayOf(
-                OPCODE_LOAD_CONST_TRUE.toByte(), 0,
-                OPCODE_RET.toByte(), 0,
-                OPCODE_MOV.toByte(), 0, 0,
-                OPCODE_LOAD_CONST_UNDEFINED.toByte(), 0,
-            )
-            edit.forEachIndexed { k, b -> bytes[hbc.funcs[onlineFid].off + k] = b }
-            println("Aggressive network recovery: NetworkUtils.isOnline (fid $onlineFid) always online")
-        }
+        // Edit C removed: hardcoded isOnline()=true runs whenOnline-registered init
+        // callbacks synchronously during bootstrap and breaks the quest store (verified:
+        // C-only reproduces "undefined is not a function" in the quests selector).
+        // The online dispatch (edit B) sets the real flag at notifyListeners [163], so
+        // isOnline() heals naturally after the first delivery.
 
-        // ---- Self-check: re-parse and validate both sites ----
+        // ---- Self-check: re-parse and validate all three sites ----
         val verify = HermesBundle(bytes)
         run {
+            val ins = verify.decode(updateFid)
+            val flipped = ins.firstOrNull { it.op.name == "JmpFalse" }
+            if (flipped == null || flipped.off + 1 == 0) {
+                fail("Aggressive network recovery FAILED: probe branch not JmpFalse after patch")
+            }
             val notify = verify.decode(notifyFid)
             val notifyStart = verify.funcs[notifyFid].off
             if (notify.firstOrNull { it.off - notifyStart < 20 && it.op.name == "LoadConstTrue" } == null ||
@@ -147,21 +157,17 @@ val forceReachabilityProbePatch = resourcePatch(
             ) {
                 fail("Aggressive network recovery FAILED: notify patch not verified after re-parse")
             }
-            val online = verify.decode(onlineFid)
-            val onlineStart = verify.funcs[onlineFid].off
-            if (online.map { it.op.name } != listOf("LoadConstTrue", "Ret", "Mov", "LoadConstUndefined") ||
-                online.last().off + online.last().len - onlineStart != 9
-            ) {
-                fail("Aggressive network recovery FAILED: isOnline patch not verified after re-parse")
-            }
+            // isOnline verify removed with edit C
         }
 
         bundle.writeBytes(bytes)
-        println("Aggressive network recovery: notifyListeners (fid $notifyFid) + isOnline (fid $onlineFid) patched")
+        println("Aggressive network recovery: fids $updateFid/$notifyFid patched (probe + online dispatch)")
     }
 }
 
 // HBC98 opcode bytes (scripts/hbc/ops.txt, verified against HermesOpcodes.kt):
+private const val OPCODE_JMP_TRUE = 176
+private const val OPCODE_JMP_FALSE = 178
 private const val OPCODE_GET_BY_ID = 69
 private const val OPCODE_LOAD_CONST_TRUE = 149
 private const val OPCODE_LOAD_CONST_UNDEFINED = 147

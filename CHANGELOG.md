@@ -1,3 +1,9 @@
+## [1.31.0](https://github.com/pfn/android-discord-patches/compare/v1.30.0...v1.31.0) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **Discord:** Fixed the crash introduced in 1.30.0 ("undefined is not a function" at first render): the network recovery no longer hardcodes isOnline() to true during bootstrap; instead every NetInfo state delivery (native event or reachability probe) dispatches the online path and heals the flag naturally, which also fixes why 1.29.0's probe fix alone never dismissed the wedged state
+
 ## [1.30.0](https://github.com/pfn/android-discord-patches/compare/v1.29.0...v1.30.0) (2026-12-28)
 
 ### 🐛 Bug Fixes

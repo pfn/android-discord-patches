@@ -4,7 +4,7 @@
   "patches": [
     {
       "name": "Aggressive network recovery",
-      "description": "Discord actively probes the network every few seconds instead of latching an offline state until force-killed (fixes stuck \"Waiting for network...\" on mobile).",
+      "description": "Discord actively probes the network and reconnects instead of latching an offline state until force-killed (fixes stuck \"Waiting for network...\" on mobile).",
       "default": true,
       "category": null,
       "dependencies": [],

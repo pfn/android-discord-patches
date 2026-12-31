@@ -1,3 +1,9 @@
+## [1.33.0](https://github.com/pfn/android-discord-patches/compare/v1.32.0...v1.33.0) (2026-12-29)
+
+### 🚀 Updated App Support
+
+* **Discord:** Add support for `359.24 - Stable` - all five patches self-located on the new bundle with zero anchor changes (verified by CLI run: network recovery fids 84070/27558, ignored-rows stream/preview 104939/131988, both obfuscated loader sites pinned)
+
 ## [1.32.0](https://github.com/pfn/android-discord-patches/compare/v1.31.0...v1.32.0) (2026-12-28)
 
 ### 🐛 Bug Fixes

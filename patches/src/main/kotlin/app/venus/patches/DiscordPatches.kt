@@ -25,6 +25,10 @@ internal val discord = Compatibility(
         version = "354.12 - Stable",
         versionCode = 354012,
         minSdk = 26
+    ), AppTarget(
+        version = "359.24 - Stable",
+        versionCode = 359024,
+        minSdk = 26
     ))
 )
 

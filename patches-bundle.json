@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-28T23:47:47",
-  "description": "### \ud83d\udc1b Bug Fixes\n\n* **Discord:** Fixed the intermittent \"undefined is not a function\" crash that 1.31.0 still carried: the isOnline() hardcode was device-bisected as the crasher and is gone; the probe-loop arm (missing from 1.31.0) is restored, and every network delivery dispatches the online path so the wedged state heals itself\n",
-  "download_url": "https://github.com/pfn/android-discord-patches/releases/download/v1.32.0/patches-1.32.0.mpp",
-  "page_url": "https://github.com/pfn/android-discord-patches/releases/tag/v1.32.0",
+  "created_at": "2026-12-31T21:12:25",
+  "description": "### \ud83d\ude80 Updated App Support\n\n* **Discord:** Add support for `359.24 - Stable` - all five patches self-located on the new bundle with zero anchor changes (verified by CLI run: network recovery fids 84070/27558, ignored-rows stream/preview 104939/131988, both obfuscated loader sites pinned)\n",
+  "download_url": "https://github.com/pfn/android-discord-patches/releases/download/v1.33.0/patches-1.33.0.mpp",
+  "page_url": "https://github.com/pfn/android-discord-patches/releases/tag/v1.33.0",
   "signature_download_url": "",
-  "version": "1.32.0"
+  "version": "1.33.0"
 }
